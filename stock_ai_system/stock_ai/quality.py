@@ -1,3 +1,5 @@
+import math
+
 from stock_ai.models import (
     AppConfig,
     Candidate,
@@ -56,7 +58,7 @@ def validate_model_output(
     _check_exit_labels(output, holdings, checks)
     buy_items = [item for item in items if item.label == "买入"]
     _check_summary_buy_has_valid_candidate(output, buy_items, config, checks)
-    _check_portfolio_buy_limits(buy_items, config, checks)
+    _check_portfolio_buy_limits(buy_items, holdings, config, checks)
 
     for item in buy_items:
         _check_buy_required_fields(item, checks)
@@ -185,9 +187,14 @@ def _is_valid_buy_item(item: Candidate, config: AppConfig) -> bool:
 
 
 def _check_portfolio_buy_limits(
-    buy_items: list[Candidate], config: AppConfig, checks: list[QualityCheck]
+    buy_items: list[Candidate],
+    holdings: list[Holding],
+    config: AppConfig,
+    checks: list[QualityCheck],
 ) -> None:
-    if len(buy_items) > config.max_positions:
+    position_symbols = {holding.symbol for holding in holdings}
+    position_symbols.update(item.symbol for item in buy_items)
+    if len(position_symbols) > config.max_positions:
         checks.append(
             QualityCheck(
                 code="max_positions_exceeded",
@@ -196,10 +203,13 @@ def _check_portfolio_buy_limits(
             )
         )
 
+    existing_exposure = sum(
+        holding.quantity * holding.cost_price for holding in holdings
+    )
     aggregate_max_amount = sum(
         item.max_amount for item in buy_items if item.max_amount is not None
     )
-    if aggregate_max_amount > config.principal:
+    if existing_exposure + aggregate_max_amount > config.principal:
         checks.append(
             QualityCheck(
                 code="principal_exceeded",
@@ -242,25 +252,37 @@ def _buy_missing_fields(item: Candidate) -> list[str]:
 
 def _buy_invalid_numeric_fields(item: Candidate) -> list[str]:
     invalid_fields = []
-    if item.buy_range_low is not None and item.buy_range_low <= 0:
+    if item.buy_range_low is not None and (
+        not math.isfinite(item.buy_range_low) or item.buy_range_low <= 0
+    ):
         invalid_fields.append("buy_range_low")
-    if item.buy_range_high is not None and item.buy_range_high <= 0:
+    if item.buy_range_high is not None and (
+        not math.isfinite(item.buy_range_high) or item.buy_range_high <= 0
+    ):
         invalid_fields.append("buy_range_high")
     if (
         item.buy_range_low is not None
         and item.buy_range_high is not None
+        and math.isfinite(item.buy_range_low)
+        and math.isfinite(item.buy_range_high)
         and item.buy_range_low > item.buy_range_high
     ):
         invalid_fields.append("buy_range")
-    if item.max_amount is not None and item.max_amount <= 0:
+    if item.max_amount is not None and (
+        not math.isfinite(item.max_amount) or item.max_amount <= 0
+    ):
         invalid_fields.append("max_amount")
     if item.suggested_shares is not None and item.suggested_shares <= 0:
         invalid_fields.append("suggested_shares")
-    if item.stop_loss is not None and item.stop_loss <= 0:
+    if item.stop_loss is not None and (
+        not math.isfinite(item.stop_loss) or item.stop_loss <= 0
+    ):
         invalid_fields.append("stop_loss")
     if (
         item.stop_loss is not None
         and item.buy_range_high is not None
+        and math.isfinite(item.stop_loss)
+        and math.isfinite(item.buy_range_high)
         and item.stop_loss >= item.buy_range_high
     ):
         invalid_fields.append("stop_loss")
@@ -282,7 +304,7 @@ def _check_position_limit(
 
 
 def _position_limit_exceeded(item: Candidate, config: AppConfig) -> bool:
-    if item.max_amount is None:
+    if item.max_amount is None or not math.isfinite(item.max_amount):
         return False
     market_limit_pct = _position_limit_pct(item.market, config)
     exceeds_principal = item.max_amount > config.principal

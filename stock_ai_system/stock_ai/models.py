@@ -89,13 +89,19 @@ def parse_string(value: object) -> str:
 def parse_optional_float(value: object) -> float | None:
     if value is None or str(value).strip() == "":
         return None
-    return float(str(value).strip())
+    try:
+        return float(str(value).strip())
+    except ValueError:
+        return None
 
 
 def parse_optional_int(value: object) -> int | None:
     if value is None or str(value).strip() == "":
         return None
-    return int(str(value).strip())
+    try:
+        return int(str(value).strip())
+    except ValueError:
+        return None
 
 
 def candidate_from_dict(raw: dict) -> Candidate:

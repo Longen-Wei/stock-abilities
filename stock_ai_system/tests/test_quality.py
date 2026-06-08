@@ -263,6 +263,96 @@ def test_buy_numeric_fields_must_be_positive_and_ordered():
     }
 
 
+def test_buy_numeric_fields_must_be_finite():
+    output = model_output_from_dict(
+        {
+            "report_date": "2026-06-08",
+            "summary_label": "空仓等待",
+            "data_status": {
+                "source": "tushare",
+                "data_date": "2026-06-08",
+                "expected_trading_date": "2026-06-08",
+                "freshness": "fresh",
+            },
+            "candidates": [
+                {
+                    "symbol": "600001",
+                    "name": "浦发银行",
+                    "market": "A_SHARE",
+                    "label": "买入",
+                    "buy_range_low": "NaN",
+                    "buy_range_high": "11.0",
+                    "max_amount": "3000",
+                    "suggested_shares": "200",
+                    "stop_loss": "9.5",
+                    "invalid_condition": "跌破9.5",
+                    "rationale": "估值修复",
+                    "risk": "波动风险",
+                },
+                {
+                    "symbol": "600002",
+                    "name": "沪深300ETF",
+                    "market": "A_ETF",
+                    "label": "买入",
+                    "buy_range_low": "3.5",
+                    "buy_range_high": "Infinity",
+                    "max_amount": "3000",
+                    "suggested_shares": "200",
+                    "stop_loss": "-Infinity",
+                    "invalid_condition": "跌破3.3",
+                    "rationale": "低估修复",
+                    "risk": "波动风险",
+                },
+            ],
+        }
+    )
+
+    result = validate_model_output(output, holdings=[], config=_config())
+
+    assert result.status == "blocked"
+    invalid_checks = [
+        check for check in result.checks if check.code == "buy_invalid_numeric_fields"
+    ]
+    assert {check.symbol for check in invalid_checks} == {"600001", "600002"}
+
+
+def test_malformed_optional_numeric_strings_block_as_missing_fields():
+    output = model_output_from_dict(
+        {
+            "report_date": "2026-06-08",
+            "summary_label": "空仓等待",
+            "data_status": {
+                "source": "tushare",
+                "data_date": "2026-06-08",
+                "expected_trading_date": "2026-06-08",
+                "freshness": "fresh",
+            },
+            "candidates": [
+                {
+                    "symbol": "600001",
+                    "name": "浦发银行",
+                    "market": "A_SHARE",
+                    "label": "买入",
+                    "buy_range_low": "10.0",
+                    "buy_range_high": "11.0",
+                    "max_amount": "abc",
+                    "suggested_shares": "200",
+                    "stop_loss": "9.5",
+                    "invalid_condition": "跌破9.5",
+                    "rationale": "估值修复",
+                    "risk": "波动风险",
+                }
+            ],
+        }
+    )
+
+    result = validate_model_output(output, holdings=[], config=_config())
+
+    assert result.status == "blocked"
+    assert output.candidates[0].max_amount is None
+    assert "buy_missing_required_fields" in _check_codes(result)
+
+
 def test_buy_entries_must_not_exceed_max_positions():
     output = _output(
         candidates=[
@@ -274,6 +364,20 @@ def test_buy_entries_must_not_exceed_max_positions():
     )
 
     result = validate_model_output(output, holdings=[], config=_config())
+
+    assert result.status == "blocked"
+    assert "max_positions_exceeded" in _check_codes(result)
+
+
+def test_max_positions_includes_existing_holding_symbols():
+    output = _output(candidates=[_buy_candidate(symbol="600004", max_amount=1000)])
+    holdings = [
+        Holding("600001", "持仓1", "A_SHARE", 100, 10.0, date(2026, 6, 1), ""),
+        Holding("600002", "持仓2", "A_SHARE", 100, 10.0, date(2026, 6, 1), ""),
+        Holding("600003", "持仓3", "A_SHARE", 100, 10.0, date(2026, 6, 1), ""),
+    ]
+
+    result = validate_model_output(output, holdings=holdings, config=_config())
 
     assert result.status == "blocked"
     assert "max_positions_exceeded" in _check_codes(result)
@@ -297,6 +401,18 @@ def test_aggregate_buy_max_amount_must_not_exceed_principal():
     )
 
     result = validate_model_output(output, holdings=[], config=_config())
+
+    assert result.status == "blocked"
+    assert "principal_exceeded" in _check_codes(result)
+
+
+def test_principal_limit_includes_existing_holding_exposure():
+    output = _output(candidates=[_buy_candidate(symbol="600002", max_amount=1500)])
+    holdings = [
+        Holding("600001", "持仓1", "A_SHARE", 3000, 3.0, date(2026, 6, 1), "")
+    ]
+
+    result = validate_model_output(output, holdings=holdings, config=_config())
 
     assert result.status == "blocked"
     assert "principal_exceeded" in _check_codes(result)
