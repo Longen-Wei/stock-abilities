@@ -23,12 +23,22 @@ def validate_model_output(
         _check_label(item.label, checks, item.symbol)
         _check_market(item, config, checks)
 
-    if _has_stale_data(output) and _has_label(output, "买入"):
+    has_stale_data = _has_stale_data(output)
+    has_buy_label = _has_label(output, "买入")
+    if has_stale_data and has_buy_label:
         checks.append(
             QualityCheck(
                 code="stale_data_buy_blocked",
                 severity="error",
                 message="Stale or non-fresh data cannot support buy labels.",
+            )
+        )
+    elif has_stale_data and output.summary_label == "空仓等待":
+        checks.append(
+            QualityCheck(
+                code="data_freshness_warning",
+                severity="warning",
+                message="Data is stale or degraded; review before acting.",
             )
         )
 

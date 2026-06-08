@@ -86,6 +86,7 @@ def test_stale_data_blocks_buy_candidate_label():
 
     assert result.status == "blocked"
     assert "stale_data_buy_blocked" in _check_codes(result)
+    assert "data_freshness_warning" not in _check_codes(result)
 
 
 def test_stale_data_blocks_buy_summary_label():
@@ -103,6 +104,27 @@ def test_stale_data_blocks_buy_summary_label():
 
     assert result.status == "blocked"
     assert "stale_data_buy_blocked" in _check_codes(result)
+
+
+def test_degraded_data_with_wait_summary_needs_review():
+    output = _output(
+        data_status=DataStatus(
+            source="tushare",
+            data_date=date(2026, 6, 7),
+            expected_trading_date=date(2026, 6, 8),
+            freshness="delayed",
+        ),
+        summary_label="空仓等待",
+        candidates=[
+            Candidate(symbol="600000", name="浦发银行", market="A_SHARE", label="空仓等待")
+        ],
+    )
+
+    result = validate_model_output(output, holdings=[], config=_config())
+
+    assert result.status == "needs_review"
+    assert [check.code for check in result.checks] == ["data_freshness_warning"]
+    assert result.checks[0].severity == "warning"
 
 
 def test_empty_holdings_blocks_exit_summary_and_unheld_exit_labels():
