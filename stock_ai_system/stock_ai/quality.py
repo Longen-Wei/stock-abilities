@@ -32,14 +32,7 @@ def validate_model_output(
             )
         )
 
-    if not holdings and _has_any_label(output, {"持有", "卖出"}):
-        checks.append(
-            QualityCheck(
-                code="empty_holdings_action_blocked",
-                severity="error",
-                message="Hold or sell labels require existing holdings.",
-            )
-        )
+    _check_exit_labels(output, holdings, checks)
 
     for item in items:
         if item.label != "买入":
@@ -92,10 +85,30 @@ def _has_label(output: ModelOutput, label: str) -> bool:
     )
 
 
-def _has_any_label(output: ModelOutput, labels: set[str]) -> bool:
-    return output.summary_label in labels or any(
-        item.label in labels for item in [*output.candidates, *output.holdings_review]
-    )
+def _check_exit_labels(
+    output: ModelOutput, holdings: list[Holding], checks: list[QualityCheck]
+) -> None:
+    exit_labels = {"持有", "卖出"}
+    if not holdings and output.summary_label in exit_labels:
+        checks.append(
+            QualityCheck(
+                code="empty_portfolio_exit_summary",
+                severity="error",
+                message="Empty portfolios cannot use hold or sell summary labels.",
+            )
+        )
+
+    holding_symbols = {holding.symbol for holding in holdings}
+    for item in [*output.candidates, *output.holdings_review]:
+        if item.label in exit_labels and item.symbol not in holding_symbols:
+            checks.append(
+                QualityCheck(
+                    code="no_holding_for_exit_label",
+                    severity="error",
+                    message="Hold or sell candidate labels require a matching holding.",
+                    symbol=item.symbol,
+                )
+            )
 
 
 def _check_buy_required_fields(

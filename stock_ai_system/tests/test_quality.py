@@ -105,7 +105,7 @@ def test_stale_data_blocks_buy_summary_label():
     assert "stale_data_buy_blocked" in _check_codes(result)
 
 
-def test_empty_holdings_blocks_hold_or_sell_labels():
+def test_empty_holdings_blocks_exit_summary_and_unheld_exit_labels():
     output = _output(
         summary_label="持有",
         candidates=[
@@ -117,7 +117,34 @@ def test_empty_holdings_blocks_hold_or_sell_labels():
     result = validate_model_output(output, holdings=[], config=_config())
 
     assert result.status == "blocked"
-    assert "empty_holdings_action_blocked" in _check_codes(result)
+    assert {
+        "empty_portfolio_exit_summary",
+        "no_holding_for_exit_label",
+    } <= _check_codes(result)
+
+
+def test_exit_candidate_label_requires_matching_holding_symbol():
+    output = _output(
+        holdings_review=[
+            Candidate(symbol="600000", name="浦发银行", market="A_SHARE", label="卖出")
+        ],
+    )
+    holdings = [
+        Holding(
+            symbol="510300",
+            name="沪深300ETF",
+            market="A_ETF",
+            quantity=100,
+            cost_price=3.5,
+            buy_date=date(2026, 6, 1),
+            notes="starter",
+        )
+    ]
+
+    result = validate_model_output(output, holdings=holdings, config=_config())
+
+    assert result.status == "blocked"
+    assert "no_holding_for_exit_label" in _check_codes(result)
 
 
 def test_buy_labels_require_risk_and_sizing_fields():
