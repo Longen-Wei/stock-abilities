@@ -1,0 +1,15 @@
+{
+  "report_date": "2026-06-08",
+  "summary_label": "空仓等待",
+  "data_status": {
+    "source": "tushare",
+    "data_date": "2026-06-08",
+    "expected_trading_date": "2026-06-08",
+    "freshness": "fresh",
+    "note": ""
+  },
+  "candidates": [],
+  "holdings_review": [],
+  "model_commentary": "当前市场整体估值偏高，暂无合适的买入机会，建议空仓等待更好的入场时机。",
+  "raw_payload": {}
+}
