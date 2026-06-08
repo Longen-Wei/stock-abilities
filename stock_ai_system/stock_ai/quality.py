@@ -9,7 +9,18 @@ from stock_ai.models import (
 
 
 ALLOWED_LABELS = {"买入", "持有", "卖出", "空仓等待"}
-PROHIBITED_PROMISES = ("保证收益", "稳赚", "必涨", "无风险", "稳赚不赔")
+PROHIBITED_PROMISES = (
+    "保证收益",
+    "稳赚",
+    "必涨",
+    "无风险",
+    "稳赚不赔",
+    "一定上涨",
+    "确定上涨",
+    "零风险",
+    "保本",
+    "不会亏",
+)
 
 
 def validate_model_output(
@@ -44,10 +55,12 @@ def validate_model_output(
 
     _check_exit_labels(output, holdings, checks)
     buy_items = [item for item in items if item.label == "买入"]
+    _check_summary_buy_has_valid_candidate(output, buy_items, config, checks)
     _check_portfolio_buy_limits(buy_items, config, checks)
 
     for item in buy_items:
         _check_buy_required_fields(item, checks)
+        _check_buy_numeric_fields(item, checks)
         _check_position_limit(item, config, checks)
         _check_lot_size(item, checks)
 
@@ -124,19 +137,7 @@ def _check_exit_labels(
 def _check_buy_required_fields(
     item: Candidate, checks: list[QualityCheck]
 ) -> None:
-    missing_fields = [
-        field_name
-        for field_name in (
-            "buy_range_low",
-            "buy_range_high",
-            "max_amount",
-            "suggested_shares",
-            "stop_loss",
-            "invalid_condition",
-            "risk",
-        )
-        if _is_missing(getattr(item, field_name))
-    ]
+    missing_fields = _buy_missing_fields(item)
     if missing_fields:
         checks.append(
             QualityCheck(
@@ -151,6 +152,36 @@ def _check_buy_required_fields(
 
 def _is_missing(value: object) -> bool:
     return value is None or (isinstance(value, str) and value.strip() == "")
+
+
+def _check_summary_buy_has_valid_candidate(
+    output: ModelOutput,
+    buy_items: list[Candidate],
+    config: AppConfig,
+    checks: list[QualityCheck],
+) -> None:
+    if output.summary_label != "买入":
+        return
+    if any(_is_valid_buy_item(item, config) for item in buy_items):
+        return
+    checks.append(
+        QualityCheck(
+            code="summary_buy_without_candidate",
+            severity="error",
+            message="Buy summary requires at least one valid buy candidate.",
+        )
+    )
+
+
+def _is_valid_buy_item(item: Candidate, config: AppConfig) -> bool:
+    return (
+        item.market in config.markets
+        and not _buy_missing_fields(item)
+        and not _buy_invalid_numeric_fields(item)
+        and not _position_limit_exceeded(item, config)
+        and not _lot_size_violation(item)
+        and not _item_has_prohibited_promise(item)
+    )
 
 
 def _check_portfolio_buy_limits(
@@ -178,18 +209,68 @@ def _check_portfolio_buy_limits(
         )
 
 
+def _check_buy_numeric_fields(item: Candidate, checks: list[QualityCheck]) -> None:
+    invalid_fields = _buy_invalid_numeric_fields(item)
+    if invalid_fields:
+        checks.append(
+            QualityCheck(
+                code="buy_invalid_numeric_fields",
+                severity="error",
+                message="Buy label has invalid numeric fields: "
+                + ", ".join(invalid_fields),
+                symbol=item.symbol,
+            )
+        )
+
+
+def _buy_missing_fields(item: Candidate) -> list[str]:
+    return [
+        field_name
+        for field_name in (
+            "buy_range_low",
+            "buy_range_high",
+            "max_amount",
+            "suggested_shares",
+            "stop_loss",
+            "invalid_condition",
+            "rationale",
+            "risk",
+        )
+        if _is_missing(getattr(item, field_name))
+    ]
+
+
+def _buy_invalid_numeric_fields(item: Candidate) -> list[str]:
+    invalid_fields = []
+    if item.buy_range_low is not None and item.buy_range_low <= 0:
+        invalid_fields.append("buy_range_low")
+    if item.buy_range_high is not None and item.buy_range_high <= 0:
+        invalid_fields.append("buy_range_high")
+    if (
+        item.buy_range_low is not None
+        and item.buy_range_high is not None
+        and item.buy_range_low > item.buy_range_high
+    ):
+        invalid_fields.append("buy_range")
+    if item.max_amount is not None and item.max_amount <= 0:
+        invalid_fields.append("max_amount")
+    if item.suggested_shares is not None and item.suggested_shares <= 0:
+        invalid_fields.append("suggested_shares")
+    if item.stop_loss is not None and item.stop_loss <= 0:
+        invalid_fields.append("stop_loss")
+    if (
+        item.stop_loss is not None
+        and item.buy_range_high is not None
+        and item.stop_loss >= item.buy_range_high
+    ):
+        invalid_fields.append("stop_loss")
+    return invalid_fields
+
+
 def _check_position_limit(
     item: Candidate, config: AppConfig, checks: list[QualityCheck]
 ) -> None:
-    if item.max_amount is None:
-        return
-    market_limit_pct = _position_limit_pct(item.market, config)
-    exceeds_principal = item.max_amount > config.principal
-    exceeds_market_limit = (
-        market_limit_pct is not None
-        and item.max_amount > config.principal * market_limit_pct
-    )
-    if exceeds_principal or exceeds_market_limit:
+    if _position_limit_exceeded(item, config):
         checks.append(
             QualityCheck(
                 code="position_limit_exceeded",
@@ -198,6 +279,18 @@ def _check_position_limit(
                 symbol=item.symbol,
             )
         )
+
+
+def _position_limit_exceeded(item: Candidate, config: AppConfig) -> bool:
+    if item.max_amount is None:
+        return False
+    market_limit_pct = _position_limit_pct(item.market, config)
+    exceeds_principal = item.max_amount > config.principal
+    exceeds_market_limit = (
+        market_limit_pct is not None
+        and item.max_amount > config.principal * market_limit_pct
+    )
+    return exceeds_principal or exceeds_market_limit
 
 
 def _position_limit_pct(market: str, config: AppConfig) -> float | None:
@@ -209,9 +302,7 @@ def _position_limit_pct(market: str, config: AppConfig) -> float | None:
 
 
 def _check_lot_size(item: Candidate, checks: list[QualityCheck]) -> None:
-    if item.market not in {"A_SHARE", "A_ETF"} or item.suggested_shares is None:
-        return
-    if item.suggested_shares % 100 != 0:
+    if _lot_size_violation(item):
         checks.append(
             QualityCheck(
                 code="lot_size_violation",
@@ -222,12 +313,18 @@ def _check_lot_size(item: Candidate, checks: list[QualityCheck]) -> None:
         )
 
 
+def _lot_size_violation(item: Candidate) -> bool:
+    if item.market not in {"A_SHARE", "A_ETF"} or item.suggested_shares is None:
+        return False
+    return item.suggested_shares % 100 != 0
+
+
 def _check_prohibited_promises(
     output: ModelOutput, checks: list[QualityCheck]
 ) -> None:
     texts = [output.model_commentary]
     for item in [*output.candidates, *output.holdings_review]:
-        texts.extend([item.invalid_condition, item.rationale, item.risk])
+        texts.extend(_item_promise_texts(item))
 
     if any(phrase in text for text in texts for phrase in PROHIBITED_PROMISES):
         checks.append(
@@ -237,6 +334,18 @@ def _check_prohibited_promises(
                 message="Output contains prohibited promise language.",
             )
         )
+
+
+def _item_has_prohibited_promise(item: Candidate) -> bool:
+    return any(
+        phrase in text
+        for text in _item_promise_texts(item)
+        for phrase in PROHIBITED_PROMISES
+    )
+
+
+def _item_promise_texts(item: Candidate) -> list[str]:
+    return [item.invalid_condition, item.rationale, item.risk]
 
 
 def _status_for(checks: list[QualityCheck]) -> str:

@@ -79,52 +79,56 @@ class QualityResult:
 def parse_iso_date(value: date | str) -> date:
     if isinstance(value, date):
         return value
-    return date.fromisoformat(str(value))
+    return date.fromisoformat(str(value).strip())
+
+
+def parse_string(value: object) -> str:
+    return str(value or "").strip()
 
 
 def parse_optional_float(value: object) -> float | None:
-    if value is None or value == "":
+    if value is None or str(value).strip() == "":
         return None
-    return float(value)
+    return float(str(value).strip())
 
 
 def parse_optional_int(value: object) -> int | None:
-    if value is None or value == "":
+    if value is None or str(value).strip() == "":
         return None
-    return int(value)
+    return int(str(value).strip())
 
 
 def candidate_from_dict(raw: dict) -> Candidate:
     return Candidate(
-        symbol=str(raw["symbol"]),
-        name=str(raw["name"]),
-        market=str(raw["market"]),
-        label=str(raw["label"]),
+        symbol=parse_string(raw["symbol"]),
+        name=parse_string(raw["name"]),
+        market=parse_string(raw["market"]),
+        label=parse_string(raw["label"]),
         buy_range_low=parse_optional_float(raw.get("buy_range_low")),
         buy_range_high=parse_optional_float(raw.get("buy_range_high")),
         max_amount=parse_optional_float(raw.get("max_amount")),
         suggested_shares=parse_optional_int(raw.get("suggested_shares")),
         stop_loss=parse_optional_float(raw.get("stop_loss")),
-        invalid_condition=str(raw.get("invalid_condition") or ""),
-        rationale=str(raw.get("rationale") or ""),
-        risk=str(raw.get("risk") or ""),
+        invalid_condition=parse_string(raw.get("invalid_condition")),
+        rationale=parse_string(raw.get("rationale")),
+        risk=parse_string(raw.get("risk")),
     )
 
 
 def _data_status_from_dict(raw: dict) -> DataStatus:
     return DataStatus(
-        source=str(raw["source"]),
+        source=parse_string(raw["source"]),
         data_date=parse_iso_date(raw["data_date"]),
         expected_trading_date=parse_iso_date(raw["expected_trading_date"]),
-        freshness=str(raw["freshness"]),
-        note=str(raw.get("note") or ""),
+        freshness=parse_string(raw["freshness"]),
+        note=parse_string(raw.get("note")),
     )
 
 
 def model_output_from_dict(raw: dict) -> ModelOutput:
     return ModelOutput(
         report_date=parse_iso_date(raw["report_date"]),
-        summary_label=str(raw["summary_label"]),
+        summary_label=parse_string(raw["summary_label"]),
         data_status=_data_status_from_dict(raw["data_status"]),
         candidates=[
             candidate_from_dict(candidate) for candidate in raw.get("candidates", [])
@@ -133,6 +137,6 @@ def model_output_from_dict(raw: dict) -> ModelOutput:
             candidate_from_dict(candidate)
             for candidate in raw.get("holdings_review", [])
         ],
-        model_commentary=str(raw.get("model_commentary") or ""),
+        model_commentary=parse_string(raw.get("model_commentary")),
         raw_payload=dict(raw.get("raw_payload") or {}),
     )

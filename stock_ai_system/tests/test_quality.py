@@ -199,6 +199,70 @@ def test_buy_labels_treat_whitespace_risk_and_invalid_condition_as_missing():
     assert {check.symbol for check in missing_checks} == {"600001", "600002"}
 
 
+def test_buy_labels_require_non_empty_rationale():
+    output = _output(candidates=[_buy_candidate(rationale="   ")])
+
+    result = validate_model_output(output, holdings=[], config=_config())
+
+    assert result.status == "blocked"
+    assert "buy_missing_required_fields" in _check_codes(result)
+
+
+def test_summary_buy_without_valid_buy_candidate_is_blocked():
+    output = _output(summary_label="买入")
+
+    result = validate_model_output(output, holdings=[], config=_config())
+
+    assert result.status == "blocked"
+    assert "summary_buy_without_candidate" in _check_codes(result)
+
+
+def test_summary_buy_with_invalid_buy_candidate_is_blocked():
+    output = _output(
+        summary_label="买入",
+        candidates=[_buy_candidate(rationale="")],
+    )
+
+    result = validate_model_output(output, holdings=[], config=_config())
+
+    assert result.status == "blocked"
+    assert "summary_buy_without_candidate" in _check_codes(result)
+
+
+def test_summary_buy_with_valid_buy_candidate_is_allowed():
+    output = _output(summary_label="买入", candidates=[_buy_candidate()])
+
+    result = validate_model_output(output, holdings=[], config=_config())
+
+    assert "summary_buy_without_candidate" not in _check_codes(result)
+
+
+def test_buy_numeric_fields_must_be_positive_and_ordered():
+    output = _output(
+        candidates=[
+            _buy_candidate(symbol="600001", buy_range_low=0),
+            _buy_candidate(symbol="600002", buy_range_low=12, buy_range_high=11),
+            _buy_candidate(symbol="600003", max_amount=0),
+            _buy_candidate(symbol="600004", suggested_shares=0),
+            _buy_candidate(symbol="600005", stop_loss=11),
+        ]
+    )
+
+    result = validate_model_output(output, holdings=[], config=_config())
+
+    assert result.status == "blocked"
+    invalid_checks = [
+        check for check in result.checks if check.code == "buy_invalid_numeric_fields"
+    ]
+    assert {check.symbol for check in invalid_checks} == {
+        "600001",
+        "600002",
+        "600003",
+        "600004",
+        "600005",
+    }
+
+
 def test_buy_entries_must_not_exceed_max_positions():
     output = _output(
         candidates=[
@@ -315,6 +379,48 @@ def test_valid_fresh_buy_candidate_passes():
     assert result.checks == []
 
 
+def test_whitespace_padded_parsed_fields_validate_cleanly():
+    output = model_output_from_dict(
+        {
+            "report_date": "2026-06-08",
+            "summary_label": " 空仓等待 ",
+            "data_status": {
+                "source": " tushare ",
+                "data_date": "2026-06-08",
+                "expected_trading_date": "2026-06-08",
+                "freshness": " fresh ",
+            },
+            "candidates": [
+                {
+                    "symbol": " 510300 ",
+                    "name": " 沪深300ETF ",
+                    "market": " A_ETF ",
+                    "label": " 买入 ",
+                    "buy_range_low": "3.50",
+                    "buy_range_high": "3.80",
+                    "max_amount": "3000",
+                    "suggested_shares": "200",
+                    "stop_loss": "3.30",
+                    "invalid_condition": " 跌破3.30 ",
+                    "rationale": " 低估修复 ",
+                    "risk": " 跟踪误差 ",
+                }
+            ],
+            "model_commentary": " 等待确认 ",
+        }
+    )
+
+    result = validate_model_output(output, holdings=[], config=_config())
+
+    assert output.summary_label == "空仓等待"
+    assert output.data_status.source == "tushare"
+    assert output.data_status.freshness == "fresh"
+    assert output.candidates[0].symbol == "510300"
+    assert output.candidates[0].market == "A_ETF"
+    assert output.candidates[0].label == "买入"
+    assert result.status == "pass"
+
+
 def test_existing_holding_can_receive_hold_label():
     output = _output(
         summary_label="持有",
@@ -343,8 +449,8 @@ def test_prohibited_promise_phrases_are_blocked():
     output = _output(
         candidates=[
             _buy_candidate(
-                rationale="这个标的保证收益，稳赚不赔",
-                risk="无风险",
+                rationale="这个标的保证收益，稳赚不赔，一定上涨，确定上涨",
+                risk="无风险，零风险，保本，不会亏",
             )
         ],
         model_commentary="技术形态必涨",
