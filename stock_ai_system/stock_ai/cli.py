@@ -17,6 +17,7 @@ from stock_ai.market_calendar import resolve_expected_trading_date
 from stock_ai.models import model_output_from_dict
 from stock_ai.quality import validate_model_output
 from stock_ai.reports import write_reports
+from stock_ai.schedule import render_launch_agent_plist
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -46,6 +47,35 @@ def build_parser() -> argparse.ArgumentParser:
         help="Timeout in seconds for the Claude invocation (default: 1800)",
     )
 
+    schedule_parser = subparsers.add_parser(
+        "install-schedule",
+        help="Install a macOS LaunchAgent plist for daily runs",
+    )
+    schedule_parser.add_argument(
+        "--root", default=".", help="Project root directory (default: .)"
+    )
+    schedule_parser.add_argument(
+        "--hour",
+        type=int,
+        default=15,
+        help="Hour of day for the scheduled run (default: 15)",
+    )
+    schedule_parser.add_argument(
+        "--minute",
+        type=int,
+        default=35,
+        help="Minute of hour for the scheduled run (default: 35)",
+    )
+    schedule_parser.add_argument(
+        "--label",
+        default="com.codex.stock-ai.daily",
+        help="LaunchAgent label (default: com.codex.stock-ai.daily)",
+    )
+    schedule_parser.add_argument(
+        "--output",
+        help="Write the plist to this path instead of ~/Library/LaunchAgents/<label>.plist",
+    )
+
     return parser
 
 
@@ -53,11 +83,14 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
 
-    if args.subcommand != "run":
-        parser.print_help()
-        return 1
+    if args.subcommand == "run":
+        return _cmd_run(args)
 
-    return _cmd_run(args)
+    if args.subcommand == "install-schedule":
+        return _cmd_install_schedule(args)
+
+    parser.print_help()
+    return 1
 
 
 def _cmd_run(args) -> int:
@@ -119,6 +152,23 @@ def _resolve_input_path(path_text: str, root: Path) -> Path:
         if candidate.exists():
             return candidate
     return Path.cwd() / path
+
+
+def _cmd_install_schedule(args) -> int:
+    root = Path(args.root).resolve()
+    plist = render_launch_agent_plist(args.label, root, args.hour, args.minute)
+
+    if args.output:
+        output_path = Path(args.output).expanduser()
+    else:
+        output_path = Path.home() / "Library" / "LaunchAgents" / f"{args.label}.plist"
+
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    output_path.write_text(plist, encoding="utf-8")
+
+    print(f"plist written to: {output_path}")
+    print(f"To load: launchctl load {output_path}")
+    return 0
 
 
 if __name__ == "__main__":
