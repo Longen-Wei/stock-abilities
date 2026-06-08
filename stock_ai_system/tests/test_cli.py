@@ -78,6 +78,33 @@ def test_run_with_fixture(tmp_project, monkeypatch, capsys):
     assert "2026-06-08" in summary
 
 
+def test_pre_close_fixture_uses_previous_complete_trading_day(
+    tmp_project, monkeypatch, capsys
+):
+    """Before the post-close cutoff, previous-day complete data is fresh."""
+    from stock_ai.cli import main
+
+    monkeypatch.delenv("TUSHARE_TOKEN", raising=False)
+
+    exit_code = main([
+        "run",
+        "--root", str(tmp_project),
+        "--today", "2026-06-09",
+        "--as-of", "2026-06-09T00:44:56",
+        "--model-output", str(FIXTURE_PATH),
+    ])
+
+    assert exit_code == 0
+    captured = capsys.readouterr()
+    assert "quality:  pass" in captured.out
+
+    reports_dir = tmp_project / "reports" / "2026-06-08"
+    with open(reports_dir / "summary.md", encoding="utf-8") as f:
+        summary = f.read()
+    assert "**数据日期**：2026-06-08" in summary
+    assert "**预期交易日**：2026-06-08" in summary
+
+
 def test_missing_claude_command(tmp_project, monkeypatch, capsys):
     """Without fixture and with a missing command, main returns 1."""
     from stock_ai.cli import main
@@ -94,6 +121,37 @@ def test_missing_claude_command(tmp_project, monkeypatch, capsys):
     assert exit_code == 1
     captured = capsys.readouterr()
     assert "PATH" in captured.err
+
+
+def test_unstructured_model_output_is_retried_as_json(
+    tmp_project, monkeypatch, capsys
+):
+    """A first unstructured model response is repaired by one JSON retry."""
+    from stock_ai import cli
+
+    monkeypatch.delenv("TUSHARE_TOKEN", raising=False)
+    fixture = json.loads(FIXTURE_PATH.read_text(encoding="utf-8"))
+    structured = (
+        "MODEL_JSON_BEGIN\n"
+        + json.dumps(fixture, ensure_ascii=False)
+        + "\nMODEL_JSON_END"
+    )
+    outputs = iter(["质量检查已通过，但我忘了输出 JSON", structured])
+
+    def fake_run_claude_prompt(prompt, command, timeout_seconds):
+        return next(outputs)
+
+    monkeypatch.setattr(cli, "run_claude_prompt", fake_run_claude_prompt)
+
+    exit_code = cli.main([
+        "run",
+        "--root", str(tmp_project),
+        "--today", "2026-06-08",
+    ])
+
+    assert exit_code == 0
+    captured = capsys.readouterr()
+    assert "quality:  pass" in captured.out
 
 
 def test_python_module_entrypoint_runs_fixture(tmp_project, monkeypatch):

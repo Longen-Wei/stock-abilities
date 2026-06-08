@@ -43,8 +43,44 @@ def extract_model_json(raw: str) -> dict:
 
     json_start = begin_idx + len(MODEL_JSON_BEGIN)
     json_str = raw[json_start:end_idx].strip()
+    json_str = _strip_markdown_fence(json_str)
 
     return json.loads(json_str)
+
+
+def _strip_markdown_fence(text: str) -> str:
+    lines = text.strip().splitlines()
+    if len(lines) >= 2 and lines[0].strip().startswith("```") and lines[-1].strip() == "```":
+        return "\n".join(lines[1:-1]).strip()
+    return text
+
+
+def build_model_json_repair_prompt(raw_text: str) -> str:
+    """Build a strict prompt that converts unstructured model output to JSON."""
+    return f"""你刚才的输出没有被本地程序解析为合法 JSON。
+
+请把下面的原始输出转换为系统要求的结构化 JSON。
+
+硬性要求：
+1. 只输出 {MODEL_JSON_BEGIN} 和 {MODEL_JSON_END} 包裹的 JSON。
+2. 不要输出 Markdown 代码围栏。
+3. 不要在 JSON 前后添加解释。
+4. 不要新增买入建议；只能忠实保留原始输出中的结论、标的、数据日期、风险和理由。
+5. 如果原始输出没有买入区间、金额、股数或止损线，对应字段填空字符串。
+
+输出结构必须包含：
+- report_date
+- summary_label
+- data_status
+- candidates
+- holdings_review
+- model_commentary
+- raw_payload
+
+原始输出如下：
+
+{raw_text}
+"""
 
 
 def find_claude_command(command: str = "claude-deepseek") -> str:

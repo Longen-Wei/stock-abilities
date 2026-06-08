@@ -109,3 +109,4 @@ JSON 结构如下（所有字段均为必填）：
 5. 输出上述 JSON 结构，确保 MODEL_JSON_BEGIN 和 MODEL_JSON_END 标记存在。
 
 不要在 JSON 之前或之后附加额外分析说明；所有解释必须写入 `model_commentary`、`rationale`、`risk` 等 JSON 字段。
+不要使用 Markdown 代码围栏包裹 JSON；`MODEL_JSON_BEGIN` 和 `MODEL_JSON_END` 必须作为纯文本标记直接包裹 JSON。

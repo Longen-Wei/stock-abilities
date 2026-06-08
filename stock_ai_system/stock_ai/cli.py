@@ -2,11 +2,12 @@ import argparse
 import json
 import os
 import sys
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
 
 from stock_ai.claude_runner import (
     ClaudeCommandMissing,
+    build_model_json_repair_prompt,
     extract_model_json,
     render_daily_prompt,
     run_claude_prompt,
@@ -30,6 +31,13 @@ def build_parser() -> argparse.ArgumentParser:
     )
     run_parser.add_argument(
         "--today", help="Report date in YYYY-MM-DD format"
+    )
+    run_parser.add_argument(
+        "--as-of",
+        help=(
+            "Current local datetime in ISO format for pre-close data handling "
+            "(default: now)"
+        ),
     )
     run_parser.add_argument(
         "--model-output",
@@ -96,12 +104,13 @@ def main(argv: list[str] | None = None) -> int:
 def _cmd_run(args) -> int:
     root = Path(args.root).resolve()
     today = date.fromisoformat(args.today) if args.today else date.today()
+    as_of = datetime.fromisoformat(args.as_of) if args.as_of else datetime.now()
 
     config = load_config(root)
     holdings = load_holdings(root)
 
     trading = resolve_expected_trading_date(
-        today, os.environ.get("TUSHARE_TOKEN")
+        today, os.environ.get("TUSHARE_TOKEN"), as_of=as_of
     )
 
     if args.model_output:
@@ -122,7 +131,9 @@ def _cmd_run(args) -> int:
         except ClaudeCommandMissing as exc:
             print(str(exc), file=sys.stderr)
             return 1
-        payload = extract_model_json(raw_text)
+        payload, raw_text = _extract_or_repair_model_json(
+            raw_text, args.command, args.timeout_seconds
+        )
 
     # Override expected_trading_date with the resolved value.
     payload["data_status"]["expected_trading_date"] = (
@@ -141,6 +152,21 @@ def _cmd_run(args) -> int:
     print(f"quality:  {quality.status}")
 
     return 0
+
+
+def _extract_or_repair_model_json(
+    raw_text: str,
+    command: str,
+    timeout_seconds: int,
+) -> tuple[dict, str]:
+    try:
+        return extract_model_json(raw_text), raw_text
+    except (ValueError, json.JSONDecodeError):
+        repair_prompt = build_model_json_repair_prompt(raw_text)
+        repaired_text = run_claude_prompt(
+            repair_prompt, command, timeout_seconds
+        )
+        return extract_model_json(repaired_text), repaired_text
 
 
 def _resolve_input_path(path_text: str, root: Path) -> Path:

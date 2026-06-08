@@ -1,5 +1,5 @@
 from dataclasses import dataclass
-from datetime import date, timedelta
+from datetime import date, datetime, time, timedelta
 
 
 @dataclass(frozen=True)
@@ -19,18 +19,41 @@ def _resolve_weekday(today: date) -> date:
     return today - timedelta(days=offset)
 
 
+def _resolve_previous_weekday(today: date) -> date:
+    """Return the nearest weekday strictly before today."""
+    return _resolve_weekday(today - timedelta(days=1))
+
+
 def resolve_expected_trading_date(
     today: date,
     token: str | None,
     pro_client=None,
+    as_of: datetime | None = None,
+    post_close_cutoff: time = time(15, 35),
 ) -> TradingDateResult:
     """Determine the expected trading date.
 
     When a Tushare token is available, query the trade_cal API first;
     fall back to a simple weekday heuristic on any error.  When no token
     is available, use the weekday heuristic directly.
+
+    If called before ``post_close_cutoff`` on an open trading day, use the
+    previous complete trading day because the current day's daily bar is not
+    yet available.
     """
+    is_pre_close = (
+        as_of is not None
+        and as_of.date() == today
+        and as_of.time() < post_close_cutoff
+    )
+
     if not token:
+        if is_pre_close and today.weekday() < 5:
+            return TradingDateResult(
+                expected_date=_resolve_previous_weekday(today),
+                source="weekday_fallback_pre_close",
+                note="Tushare token unavailable",
+            )
         return TradingDateResult(
             expected_date=_resolve_weekday(today),
             source="weekday_fallback",
@@ -52,13 +75,37 @@ def resolve_expected_trading_date(
         )
         open_dates = _open_dates_from_trade_cal(result)
         if today in open_dates:
+            if is_pre_close:
+                previous_open_dates = sorted(day for day in open_dates if day < today)
+                if previous_open_dates:
+                    return TradingDateResult(
+                        expected_date=previous_open_dates[-1],
+                        source="tushare_trade_cal_pre_close",
+                        note=(
+                            "Using previous complete trading day before "
+                            "post-close cutoff"
+                        ),
+                    )
             return TradingDateResult(
                 expected_date=today,
                 source="tushare_trade_cal",
             )
-        # If today is not in the open-dates list, fall through to weekday.
+        previous_open_dates = sorted(day for day in open_dates if day < today)
+        if previous_open_dates:
+            return TradingDateResult(
+                expected_date=previous_open_dates[-1],
+                source="tushare_trade_cal",
+                note="Today is not an open trading day",
+            )
     except Exception:
         pass
+
+    if is_pre_close and today.weekday() < 5:
+        return TradingDateResult(
+            expected_date=_resolve_previous_weekday(today),
+            source="weekday_fallback_pre_close",
+            note="Tushare trade calendar unavailable",
+        )
 
     return TradingDateResult(
         expected_date=_resolve_weekday(today),

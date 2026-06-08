@@ -10,6 +10,7 @@ from stock_ai.claude_runner import (
     MODEL_JSON_BEGIN,
     MODEL_JSON_END,
     ClaudeCommandMissing,
+    build_model_json_repair_prompt,
     extract_model_json,
     find_claude_command,
     render_daily_prompt,
@@ -101,6 +102,27 @@ def test_extract_model_json_raises_on_invalid_json_between_markers():
     raw = f"{MODEL_JSON_BEGIN}\nnot valid json!!\n{MODEL_JSON_END}"
     with pytest.raises(json.JSONDecodeError):
         extract_model_json(raw)
+
+
+def test_extract_model_json_accepts_markdown_fenced_json_between_markers():
+    raw = (
+        f"{MODEL_JSON_BEGIN}\n"
+        "```json\n"
+        f"{SAMPLE_JSON}\n"
+        "```\n"
+        f"{MODEL_JSON_END}"
+    )
+    result = extract_model_json(raw)
+    assert result == {"report_date": "2026-06-08", "summary_label": "空仓等待"}
+
+
+def test_build_model_json_repair_prompt_demands_markers_and_includes_raw_output():
+    prompt = build_model_json_repair_prompt("自然语言总结")
+
+    assert MODEL_JSON_BEGIN in prompt
+    assert MODEL_JSON_END in prompt
+    assert "不要输出 Markdown 代码围栏" in prompt
+    assert "自然语言总结" in prompt
 
 
 # ---------------------------------------------------------------------------
