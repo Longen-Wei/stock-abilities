@@ -1,0 +1,260 @@
+from datetime import date
+
+from stock_ai.models import (
+    AppConfig,
+    Candidate,
+    DataStatus,
+    Holding,
+    ModelOutput,
+    model_output_from_dict,
+)
+from stock_ai.quality import validate_model_output
+
+
+def _config() -> AppConfig:
+    return AppConfig(
+        principal=10000,
+        max_positions=3,
+        max_single_position_pct=0.4,
+        max_etf_position_pct=0.6,
+        default_stop_loss_pct=0.1,
+        markets=["A_SHARE", "A_ETF", "HK_ETF"],
+        primary_data_source="tushare",
+        fallback_data_sources=["a-stock-data", "tencent"],
+        report_output_dir="reports",
+    )
+
+
+def _fresh_status() -> DataStatus:
+    return DataStatus(
+        source="tushare",
+        data_date=date(2026, 6, 8),
+        expected_trading_date=date(2026, 6, 8),
+        freshness="fresh",
+    )
+
+
+def _buy_candidate(**overrides) -> Candidate:
+    values = {
+        "symbol": "600000",
+        "name": "浦发银行",
+        "market": "A_SHARE",
+        "label": "买入",
+        "buy_range_low": 10.0,
+        "buy_range_high": 11.0,
+        "max_amount": 3000,
+        "suggested_shares": 200,
+        "stop_loss": 9.5,
+        "invalid_condition": "跌破9.5",
+        "rationale": "估值修复",
+        "risk": "波动风险",
+    }
+    values.update(overrides)
+    return Candidate(**values)
+
+
+def _output(**overrides) -> ModelOutput:
+    values = {
+        "report_date": date(2026, 6, 8),
+        "summary_label": "空仓等待",
+        "data_status": _fresh_status(),
+        "candidates": [],
+        "holdings_review": [],
+        "model_commentary": "",
+        "raw_payload": {},
+    }
+    values.update(overrides)
+    return ModelOutput(**values)
+
+
+def _check_codes(result):
+    return {check.code for check in result.checks}
+
+
+def test_stale_data_blocks_buy_candidate_label():
+    output = _output(
+        data_status=DataStatus(
+            source="tushare",
+            data_date=date(2026, 6, 7),
+            expected_trading_date=date(2026, 6, 8),
+            freshness="stale",
+        ),
+        candidates=[_buy_candidate()],
+    )
+
+    result = validate_model_output(output, holdings=[], config=_config())
+
+    assert result.status == "blocked"
+    assert "stale_data_buy_blocked" in _check_codes(result)
+
+
+def test_stale_data_blocks_buy_summary_label():
+    output = _output(
+        data_status=DataStatus(
+            source="tushare",
+            data_date=date(2026, 6, 8),
+            expected_trading_date=date(2026, 6, 8),
+            freshness="delayed",
+        ),
+        summary_label="买入",
+    )
+
+    result = validate_model_output(output, holdings=[], config=_config())
+
+    assert result.status == "blocked"
+    assert "stale_data_buy_blocked" in _check_codes(result)
+
+
+def test_empty_holdings_blocks_hold_or_sell_labels():
+    output = _output(
+        summary_label="持有",
+        candidates=[
+            Candidate(symbol="600000", name="浦发银行", market="A_SHARE", label="卖出"),
+            Candidate(symbol="510300", name="沪深300ETF", market="A_ETF", label="持有"),
+        ],
+    )
+
+    result = validate_model_output(output, holdings=[], config=_config())
+
+    assert result.status == "blocked"
+    assert "empty_holdings_action_blocked" in _check_codes(result)
+
+
+def test_buy_labels_require_risk_and_sizing_fields():
+    output = _output(candidates=[_buy_candidate(max_amount=None, invalid_condition="")])
+
+    result = validate_model_output(output, holdings=[], config=_config())
+
+    assert result.status == "blocked"
+    assert "buy_missing_required_fields" in _check_codes(result)
+
+
+def test_max_amount_must_not_exceed_principal_or_market_position_limits():
+    output = _output(
+        candidates=[
+            _buy_candidate(symbol="600000", market="A_SHARE", max_amount=5000),
+            _buy_candidate(symbol="510300", market="A_ETF", max_amount=7000),
+            _buy_candidate(symbol="2800", market="HK_ETF", max_amount=11000, suggested_shares=150),
+        ]
+    )
+
+    result = validate_model_output(output, holdings=[], config=_config())
+
+    assert result.status == "blocked"
+    assert "position_limit_exceeded" in _check_codes(result)
+
+
+def test_a_share_and_a_etf_suggested_shares_must_use_100_share_lots():
+    output = _output(
+        candidates=[
+            _buy_candidate(symbol="600000", market="A_SHARE", suggested_shares=150),
+            _buy_candidate(symbol="510300", market="A_ETF", suggested_shares=250),
+        ]
+    )
+
+    result = validate_model_output(output, holdings=[], config=_config())
+
+    assert result.status == "blocked"
+    assert "lot_size_violation" in _check_codes(result)
+
+
+def test_hk_etf_does_not_require_100_share_lots():
+    output = _output(
+        candidates=[
+            _buy_candidate(symbol="2800", market="HK_ETF", suggested_shares=150),
+        ]
+    )
+
+    result = validate_model_output(output, holdings=[], config=_config())
+
+    assert result.status == "pass"
+
+
+def test_valid_fresh_buy_candidate_passes():
+    output = model_output_from_dict(
+        {
+            "report_date": "2026-06-08",
+            "summary_label": "空仓等待",
+            "data_status": {
+                "source": "tushare",
+                "data_date": "2026-06-08",
+                "expected_trading_date": "2026-06-08",
+                "freshness": "fresh",
+            },
+            "candidates": [
+                {
+                    "symbol": "600000",
+                    "name": "浦发银行",
+                    "market": "A_SHARE",
+                    "label": "买入",
+                    "buy_range_low": "10.0",
+                    "buy_range_high": "11.0",
+                    "max_amount": "3000",
+                    "suggested_shares": "200",
+                    "stop_loss": "9.5",
+                    "invalid_condition": "跌破9.5",
+                    "rationale": "估值修复",
+                    "risk": "波动风险",
+                }
+            ],
+        }
+    )
+
+    result = validate_model_output(output, holdings=[], config=_config())
+
+    assert result.status == "pass"
+    assert result.checks == []
+
+
+def test_existing_holding_can_receive_hold_label():
+    output = _output(
+        summary_label="持有",
+        holdings_review=[
+            Candidate(symbol="510300", name="沪深300ETF", market="A_ETF", label="持有")
+        ],
+    )
+    holdings = [
+        Holding(
+            symbol="510300",
+            name="沪深300ETF",
+            market="A_ETF",
+            quantity=100,
+            cost_price=3.5,
+            buy_date=date(2026, 6, 1),
+            notes="starter",
+        )
+    ]
+
+    result = validate_model_output(output, holdings=holdings, config=_config())
+
+    assert result.status == "pass"
+
+
+def test_prohibited_promise_phrases_are_blocked():
+    output = _output(
+        candidates=[
+            _buy_candidate(
+                rationale="这个标的保证收益，稳赚不赔",
+                risk="无风险",
+            )
+        ],
+        model_commentary="技术形态必涨",
+    )
+
+    result = validate_model_output(output, holdings=[], config=_config())
+
+    assert result.status == "blocked"
+    assert "prohibited_promise" in _check_codes(result)
+
+
+def test_unknown_labels_and_out_of_scope_markets_are_blocked():
+    output = _output(
+        candidates=[
+            Candidate(symbol="SPY", name="SPY ETF", market="US_ETF", label="加仓")
+        ]
+    )
+
+    result = validate_model_output(output, holdings=[], config=_config())
+
+    assert result.status == "blocked"
+    assert {"unknown_label", "market_out_of_scope"} <= _check_codes(result)
