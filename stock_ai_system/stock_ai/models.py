@@ -11,7 +11,7 @@ class AppConfig:
     default_stop_loss_pct: float
     markets: list[str]
     primary_data_source: str
-    fallbacks: list[str]
+    fallback_data_sources: list[str]
     report_output_dir: str
 
 

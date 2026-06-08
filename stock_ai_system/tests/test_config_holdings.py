@@ -6,8 +6,30 @@ from stock_ai.config import load_config
 from stock_ai.holdings import load_holdings
 
 
-def test_load_config_reads_default_config_values():
-    config = load_config(Path("stock_ai_system"))
+def test_load_config_reads_non_sensitive_defaults(tmp_path):
+    (tmp_path / "config.yaml").write_text(
+        "account:\n"
+        "  principal: 10000\n"
+        "  max_positions: 3\n"
+        "  max_single_position_pct: 0.4\n"
+        "  max_etf_position_pct: 0.6\n"
+        "  default_stop_loss_pct: 0.1\n"
+        "markets:\n"
+        "  - A_SHARE\n"
+        "  - A_ETF\n"
+        "  - HK_ETF\n"
+        "data_sources:\n"
+        "  primary: tushare\n"
+        "  fallbacks:\n"
+        "    - a-stock-data\n"
+        "    - tencent\n"
+        "    - eastmoney\n"
+        "reports:\n"
+        "  output_dir: reports\n",
+        encoding="utf-8",
+    )
+
+    config = load_config(tmp_path)
 
     assert config.principal == 10000
     assert config.max_positions == 3
@@ -15,7 +37,7 @@ def test_load_config_reads_default_config_values():
     assert config.max_etf_position_pct == 0.6
     assert config.markets == ["A_SHARE", "A_ETF", "HK_ETF"]
     assert config.primary_data_source == "tushare"
-    assert config.fallbacks == ["a-stock-data", "tencent", "eastmoney"]
+    assert config.fallback_data_sources == ["a-stock-data", "tencent", "eastmoney"]
     assert config.report_output_dir == "reports"
 
 
@@ -30,8 +52,15 @@ def test_load_config_rejects_embedded_secret_keys(tmp_path):
         load_config(tmp_path)
 
 
-def test_load_holdings_reads_empty_holdings_file():
-    holdings = load_holdings(Path("stock_ai_system"))
+def test_load_holdings_reads_empty_holdings_file(tmp_path):
+    data_dir = tmp_path / "data"
+    data_dir.mkdir()
+    (data_dir / "holdings.csv").write_text(
+        "symbol,name,market,quantity,cost_price,buy_date,notes\n",
+        encoding="utf-8",
+    )
+
+    holdings = load_holdings(tmp_path)
 
     assert holdings == []
 

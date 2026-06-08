@@ -21,17 +21,18 @@ def load_config(root: Path) -> AppConfig:
             "TUSHARE_TOKEN environment variable."
         )
 
+    account = raw_config["account"]
     data_sources = raw_config["data_sources"]
     reports = raw_config["reports"]
 
     return AppConfig(
-        principal=raw_config["principal"],
-        max_positions=raw_config["max_positions"],
-        max_single_position_pct=raw_config["max_single_position_pct"],
-        max_etf_position_pct=raw_config["max_etf_position_pct"],
-        default_stop_loss_pct=raw_config["default_stop_loss_pct"],
+        principal=account["principal"],
+        max_positions=account["max_positions"],
+        max_single_position_pct=account["max_single_position_pct"],
+        max_etf_position_pct=account["max_etf_position_pct"],
+        default_stop_loss_pct=account["default_stop_loss_pct"],
         markets=raw_config["markets"],
         primary_data_source=data_sources["primary"],
-        fallbacks=data_sources["fallbacks"],
+        fallback_data_sources=list(data_sources.get("fallbacks") or []),
         report_output_dir=reports["output_dir"],
     )
