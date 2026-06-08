@@ -170,12 +170,72 @@ def test_exit_candidate_label_requires_matching_holding_symbol():
 
 
 def test_buy_labels_require_risk_and_sizing_fields():
-    output = _output(candidates=[_buy_candidate(max_amount=None, invalid_condition="")])
+    output = _output(
+        candidates=[
+            _buy_candidate(max_amount=None, invalid_condition="", risk=""),
+        ]
+    )
 
     result = validate_model_output(output, holdings=[], config=_config())
 
     assert result.status == "blocked"
     assert "buy_missing_required_fields" in _check_codes(result)
+
+
+def test_buy_labels_treat_whitespace_risk_and_invalid_condition_as_missing():
+    output = _output(
+        candidates=[
+            _buy_candidate(symbol="600001", risk="   "),
+            _buy_candidate(symbol="600002", invalid_condition="\t\n"),
+        ]
+    )
+
+    result = validate_model_output(output, holdings=[], config=_config())
+
+    assert result.status == "blocked"
+    missing_checks = [
+        check for check in result.checks if check.code == "buy_missing_required_fields"
+    ]
+    assert {check.symbol for check in missing_checks} == {"600001", "600002"}
+
+
+def test_buy_entries_must_not_exceed_max_positions():
+    output = _output(
+        candidates=[
+            _buy_candidate(symbol="600001", max_amount=1000),
+            _buy_candidate(symbol="600002", max_amount=1000),
+            _buy_candidate(symbol="600003", max_amount=1000),
+            _buy_candidate(symbol="600004", max_amount=1000),
+        ]
+    )
+
+    result = validate_model_output(output, holdings=[], config=_config())
+
+    assert result.status == "blocked"
+    assert "max_positions_exceeded" in _check_codes(result)
+
+
+def test_aggregate_buy_max_amount_must_not_exceed_principal():
+    output = _output(
+        candidates=[
+            _buy_candidate(symbol="600001", max_amount=3000),
+            _buy_candidate(symbol="600002", max_amount=3000),
+            _buy_candidate(symbol="600003", max_amount=3000),
+        ],
+        holdings_review=[
+            _buy_candidate(
+                symbol="600004",
+                market="HK_ETF",
+                max_amount=1500,
+                suggested_shares=150,
+            )
+        ],
+    )
+
+    result = validate_model_output(output, holdings=[], config=_config())
+
+    assert result.status == "blocked"
+    assert "principal_exceeded" in _check_codes(result)
 
 
 def test_max_amount_must_not_exceed_principal_or_market_position_limits():

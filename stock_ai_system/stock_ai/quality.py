@@ -43,10 +43,10 @@ def validate_model_output(
         )
 
     _check_exit_labels(output, holdings, checks)
+    buy_items = [item for item in items if item.label == "买入"]
+    _check_portfolio_buy_limits(buy_items, config, checks)
 
-    for item in items:
-        if item.label != "买入":
-            continue
+    for item in buy_items:
         _check_buy_required_fields(item, checks)
         _check_position_limit(item, config, checks)
         _check_lot_size(item, checks)
@@ -133,6 +133,7 @@ def _check_buy_required_fields(
             "suggested_shares",
             "stop_loss",
             "invalid_condition",
+            "risk",
         )
         if _is_missing(getattr(item, field_name))
     ]
@@ -149,7 +150,32 @@ def _check_buy_required_fields(
 
 
 def _is_missing(value: object) -> bool:
-    return value is None or value == ""
+    return value is None or (isinstance(value, str) and value.strip() == "")
+
+
+def _check_portfolio_buy_limits(
+    buy_items: list[Candidate], config: AppConfig, checks: list[QualityCheck]
+) -> None:
+    if len(buy_items) > config.max_positions:
+        checks.append(
+            QualityCheck(
+                code="max_positions_exceeded",
+                severity="error",
+                message="Buy recommendations exceed configured maximum positions.",
+            )
+        )
+
+    aggregate_max_amount = sum(
+        item.max_amount for item in buy_items if item.max_amount is not None
+    )
+    if aggregate_max_amount > config.principal:
+        checks.append(
+            QualityCheck(
+                code="principal_exceeded",
+                severity="error",
+                message="Aggregate buy max amount exceeds account principal.",
+            )
+        )
 
 
 def _check_position_limit(
