@@ -27,8 +27,12 @@ def load_holdings(root: Path) -> list[Holding]:
             )
 
         holdings = []
-        for row in reader:
-            if not row or not row[0].strip():
+        for row_number, row in enumerate(reader, start=2):
+            if not row:
+                continue
+            if len(row) != len(REQUIRED_COLUMNS):
+                raise ValueError(f"holdings.csv row {row_number} is malformed")
+            if not row[0].strip():
                 continue
             holdings.append(
                 Holding(

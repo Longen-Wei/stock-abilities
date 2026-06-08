@@ -8,14 +8,22 @@ from stock_ai.models import AppConfig
 SECRET_KEYS = {"tushare_token", "token", "api_key", "secret"}
 
 
+def _contains_secret_key(value: object) -> bool:
+    if isinstance(value, dict):
+        return any(
+            str(key).lower() in SECRET_KEYS or _contains_secret_key(nested_value)
+            for key, nested_value in value.items()
+        )
+    if isinstance(value, list):
+        return any(_contains_secret_key(item) for item in value)
+    return False
+
+
 def load_config(root: Path) -> AppConfig:
     config_path = root / "config.yaml"
     raw_config = yaml.safe_load(config_path.read_text(encoding="utf-8")) or {}
 
-    embedded_secret_keys = {
-        key for key in raw_config if str(key).lower() in SECRET_KEYS
-    }
-    if embedded_secret_keys:
+    if _contains_secret_key(raw_config):
         raise ValueError(
             "Do not store Tushare credentials in config.yaml; use the "
             "TUSHARE_TOKEN environment variable."
